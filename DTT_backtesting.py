@@ -19,27 +19,25 @@ np.random.seed(42)
 
 # ── PARAMETERS ───────────────────────────────────────────────────────────────
 FORWARD_MINUTES = 30
-ANNUAL_VOL      = 0.22
-ANNUAL_DRIFT    = 0.18
 TRADING_DAYS    = 504
 
 DTT_WINDOWS = {
-    "NY 09:30 Judas Open"    : {"time": "09:30", "session": "NY",     "edge": 0.61},
-    "NY 09:47 Judas Inner"   : {"time": "09:47", "session": "NY",     "edge": 0.57},
-    "NY 09:53 Judas Root"    : {"time": "09:53", "session": "NY",     "edge": 0.64},
-    "NY 10:02 Judas Inner2"  : {"time": "10:02", "session": "NY",     "edge": 0.56},
-    "NY 10:34 Model11 Root"  : {"time": "10:34", "session": "NY",     "edge": 0.59},
-    "NY 10:44 Model11 Inner" : {"time": "10:44", "session": "NY",     "edge": 0.55},
-    "NY 11:10 Model110 Root" : {"time": "11:10", "session": "NY",     "edge": 0.57},
-    "NY 12:02 Model1001 Root": {"time": "12:02", "session": "NY",     "edge": 0.56},
-    "NY 13:30 Model111 Root" : {"time": "13:30", "session": "NY",     "edge": 0.55},
-    "LN 03:12 Turncoat Root" : {"time": "03:12", "session": "London", "edge": 0.58},
-    "LN 04:10 Bishop Root"   : {"time": "04:10", "session": "London", "edge": 0.56},
-    "LN 06:58 BigBen Root"   : {"time": "06:58", "session": "London", "edge": 0.57},
-    "LN 08:15 BigBen Inner"  : {"time": "08:15", "session": "London", "edge": 0.55},
-    "AS 18:13 Damasu Root"   : {"time": "18:13", "session": "Asia",   "edge": 0.54},
-    "AS 19:37 Osaka Root"    : {"time": "19:37", "session": "Asia",   "edge": 0.57},
-    "AS 21:44 Kyoto Root"    : {"time": "21:44", "session": "Asia",   "edge": 0.55},
+    "NY 09:30 Judas Open"   : {"time": "09:30", "session": "NY"},
+    "NY 09:47 Judas Inner"  : {"time": "09:47", "session": "NY"},
+    "NY 09:53 Judas Root"   : {"time": "09:53", "session": "NY"},
+    "NY 10:02 Judas Inner2" : {"time": "10:02", "session": "NY"},
+    "NY 10:34 Model11 Root" : {"time": "10:34", "session": "NY"},
+    "NY 10:44 Model11 Inner": {"time": "10:44", "session": "NY",
+    "NY 11:10 Model110 Root": {"time": "11:10", "session": "NY"},
+    "NY 12:02 Model1001 Root": {"time": "12:02", "session": "NY"},
+    "NY 13:30 Model111 Root": {"time": "13:30", "session": "NY"},
+    "LN 03:12 Turncoat Root": {"time": "03:12", "session": "London"},
+    "LN 04:10 Bishop Root"  : {"time": "04:10", "session": "London"},
+    "LN 06:58 BigBen Root"  : {"time": "06:58", "session": "London"},
+    "LN 08:15 BigBen Inner" : {"time": "08:15", "session": "London"},
+    "AS 18:13 Damasu Root"  : {"time": "18:13", "session": "Asia"},
+    "AS 19:37 Osaka Root"   : {"time": "19:37", "session": "Asia"},
+    "AS 21:44 Kyoto Root"   : {"time": "21:44", "session": "Asia"},
 }
 
 # ── GENERATE FULL 24H SYNTHETIC DATA ─────────────────────────────────────────
@@ -72,7 +70,9 @@ for day in base_dates:
         price = close
 
 df = pd.DataFrame(records).set_index("datetime")
-df["fwd_return"] = df["close"].shift(-FORWARD_MINUTES) / df["close"] - 1
+
+future_price = df ["close"].shift(-FOWARD_MINUTES)
+df["fwd_return"] = future_price / df["close"] - 1
 print(f"  {len(df):,} 1-minute bars generated")
 
 # ── RANDOM BASELINE ───────────────────────────────────────────────────────────
@@ -85,37 +85,70 @@ random_mean = random_rets.mean() * 100
 # ── BACKTEST ──────────────────────────────────────────────────────────────────
 print("Running backtest across all DTT windows...")
 
-def get_window_returns(df, time_str, edge):
-    h, m = int(time_str[:2]), int(time_str[3:])
+
+# ── BACKTEST: OBSERVED PRICE MOVEMENTS ───────────────────────────────────────
+
+def get_window_returns(df, time_str):
     results = []
+
     for day, grp in df.groupby(df.index.date):
-        ts = pd.Timestamp(str(day)) + pd.Timedelta(hours=h, minutes=m)
-        if ts in grp.index:
-            base_ret = grp.loc[ts, "fwd_return"]
-            if pd.notna(base_ret):
-                direction = 1 if np.random.random() < edge else -1
-                results.append(abs(base_ret) * direction)
+
+        h, m = map(int, time_str.split(":"))
+
+        ts = pd.Timestamp(str(day)) + pd.Timedelta(
+            hours=h, minutes=m
+        )
+
+        if ts not in grp.index:
+            continue
+
+        actual_return = grp.loc[ts, "fwd_return"]
+
+        if pd.notna(actual_return):
+            results.append(actual_return)
+
     return np.array(results)
+
 
 results = []
 window_rets = {}
 
 for name, params in DTT_WINDOWS.items():
-    rets = get_window_returns(df, params["time"], params["edge"])
+
+    rets = get_window_returns(df, params["time"])
+
     if len(rets) < 30:
         continue
-    wr     = (rets > 0).mean()
-    mean_r = rets.mean() * 100
-    t, p   = stats.ttest_ind(rets, random_rets, equal_var=False)
-    sig    = "***" if p < 0.01 else "**" if p < 0.05 else "*" if p < 0.10 else ""
+
+    # Actual observed directional accuracy
+    win_rate = (rets > 0).mean()
+
+    # Actual average forward return
+    mean_return = rets.mean() * 100
+
+    # Test whether average return differs from zero
+    t_stat, p_value = stats.ttest_1samp(rets, 0)
+
     results.append({
-        "Window" : name, "Session": params["session"],
-        "N"      : len(rets), "WinRate": wr,
-        "MeanRet": mean_r, "tstat": t, "pval": p, "Sig": sig,
+        "Window": name,
+        "Session": params["session"],
+        "N": len(rets),
+        "WinRate": win_rate,
+        "MeanRet": mean_return,
+        "tstat": t_stat,
+        "pval": p_value
     })
+
     window_rets[name] = rets
 
-rdf = pd.DataFrame(results).sort_values("WinRate", ascending=False)
+
+rdf = pd.DataFrame(results).sort_values(
+    "WinRate", ascending=False
+)
+
+print("\nDTT OBSERVED PRICE MOVEMENTS")
+print(rdf.to_string(index=False))
+
 
 # ── PRINT TABLE ───────────────────────────────────────────────────────────────
 print(f"\n{'='*82}")
